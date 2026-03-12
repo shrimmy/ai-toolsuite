@@ -1,0 +1,15 @@
+{
+  "name": "craigs-ai-toolsuite",
+  "description": "Craig's curated collection of AI agents and skills for software engineering.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Craig"
+  },
+  "skills": "../skills/",
+  "agents": [
+    "../agents/code-reviewer.agent.md",
+    "../agents/architect.agent.md",
+    "../agents/debugger.agent.md",
+    "../agents/doc-writer.agent.md"
+  ]
+}

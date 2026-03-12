@@ -1,0 +1,113 @@
+name: Validate Manifests
+
+on:
+  push:
+    paths:
+      - '.github/plugin/plugin.json'
+      - '.claude-plugin/plugin.json'
+      - 'agents/**'
+      - 'skills/**'
+  pull_request:
+    paths:
+      - '.github/plugin/plugin.json'
+      - '.claude-plugin/plugin.json'
+      - 'agents/**'
+      - 'skills/**'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate JSON syntax
+        run: |
+          echo "Validating .github/plugin/plugin.json..."
+          python3 -m json.tool .github/plugin/plugin.json > /dev/null
+          echo "Validating .claude-plugin/plugin.json..."
+          python3 -m json.tool .claude-plugin/plugin.json > /dev/null
+          echo "Both manifests are valid JSON."
+
+      - name: Validate agent file paths
+        run: |
+          echo "Checking agent files referenced in Copilot manifest..."
+          cd .github/plugin
+          for agent in $(python3 -c "import json; m=json.load(open('plugin.json')); [print(a) for a in m.get('agents',[])]"); do
+            if [ ! -f "$agent" ]; then
+              echo "ERROR: Agent file not found: $agent (resolved from .github/plugin/)"
+              exit 1
+            fi
+            echo "  OK: $agent"
+          done
+          cd ../..
+
+          echo "Checking agent files referenced in Claude manifest..."
+          cd .claude-plugin
+          for agent in $(python3 -c "import json; m=json.load(open('plugin.json')); [print(a) for a in m.get('agents',[])]"); do
+            if [ ! -f "$agent" ]; then
+              echo "ERROR: Agent file not found: $agent (resolved from .claude-plugin/)"
+              exit 1
+            fi
+            echo "  OK: $agent"
+          done
+          cd ..
+
+      - name: Validate skill paths
+        run: |
+          echo "Checking skill directories referenced in Copilot manifest..."
+          cd .github/plugin
+          for skill in $(python3 -c "import json; m=json.load(open('plugin.json')); [print(s) for s in m.get('skills',[])]"); do
+            if [ ! -f "$skill/SKILL.md" ]; then
+              echo "ERROR: SKILL.md not found at: $skill/SKILL.md (resolved from .github/plugin/)"
+              exit 1
+            fi
+            echo "  OK: $skill/SKILL.md"
+          done
+          cd ../..
+
+      - name: Validate manifest sync
+        run: |
+          python3 << 'EOF'
+          import json, os, sys
+
+          with open('.github/plugin/plugin.json') as f:
+              copilot = json.load(f)
+          with open('.claude-plugin/plugin.json') as f:
+              claude = json.load(f)
+
+          # Extract agent basenames from both manifests
+          copilot_agents = sorted(os.path.basename(a) for a in copilot.get('agents', []))
+          claude_agents = sorted(os.path.basename(a) for a in claude.get('agents', []))
+
+          if copilot_agents != claude_agents:
+              print("ERROR: Agent lists are out of sync!")
+              print(f"  Copilot: {copilot_agents}")
+              print(f"  Claude:  {claude_agents}")
+              sys.exit(1)
+
+          # Extract skill basenames from Copilot manifest
+          copilot_skills = sorted(os.path.basename(s) for s in copilot.get('skills', []))
+
+          # Claude uses directory-level discovery — verify the skills dir exists
+          claude_skills_path = claude.get('skills', '')
+          if isinstance(claude_skills_path, str):
+              resolved = os.path.normpath(os.path.join('.claude-plugin', claude_skills_path))
+              if not os.path.isdir(resolved):
+                  print(f"ERROR: Claude skills directory not found: {resolved}")
+                  sys.exit(1)
+              # List actual skill dirs and compare with Copilot's explicit list
+              actual_skills = sorted(
+                  d for d in os.listdir(resolved)
+                  if os.path.isfile(os.path.join(resolved, d, 'SKILL.md'))
+              )
+              if copilot_skills != actual_skills:
+                  print("WARNING: Copilot explicit skill list differs from skills/ directory contents.")
+                  print(f"  Copilot manifest: {copilot_skills}")
+                  print(f"  Skills directory: {actual_skills}")
+                  print("  This may be intentional if some skills are not yet ready for Copilot.")
+
+          print("Manifest sync check passed.")
+          print(f"  Agents: {copilot_agents}")
+          print(f"  Skills (Copilot): {copilot_skills}")
+          EOF
